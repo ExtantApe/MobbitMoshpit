@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Matches at once stay in their own rooms (K1181).** Up to 64 moshpits run at once, each in its own room 256 blocks from the next, and a freed room is used again. A player in a match can't be teleported anywhere else in the arena, admins included, and anyone who walks or falls out of their room is put back on their watching spot, so nobody wanders into another match or drops into the void. A full arena still refuses the next match with "Every arena room is in use. Try again in a bit.", and now logs it.
+- **Nobody is in two matches,** and nobody fights themselves, checked in one place (`Seats`). Ending a match only lets go of that match's own players.
+- **Both return spots are saved, or neither.** Before, if the second player's spot couldn't be written, the first player's was left on disk and would have moved them on their next join for a match that never started.
+- **Health and hunger come home unchanged.** Natural healing is off in the arena world and food changes there are cancelled (players already took no damage).
+- **A trip into the room that fails calls the match off** and sends both home, instead of leaving one player in adventure mode outside the arena.
+- **No start from inside the arena:** a match never saves a spot in the arena as someone's way home.
+- Tested: 36 unit tests (16 new: `RoomsTest`, `SeatsTest`, `OriginsTest`). The bot suite, with Mobbits 0.14.0 and Posse 0.12.0, passed 72 of 72 on throwaway Paper 26.1.2 and 26.2. Its new sections run two matches at once (separate rooms 256 blocks apart, a teleport into the other room refused, a stray put back, `/kill` in the arena doing nothing, one match ended by an admin while the other carries on, the freed room reused) and stop the server with both running (all four home on their own blocks with the same items, health, food and game mode). On 26.3 bots can't use a block, so only the setup checks ran (4 of 4). Not tested: 65 matches at once with bots (unit-tested), a plugin disable on its own (same code as a server stop), a trip into the room that another plugin refuses (read only), the new bot checks against the old jar to see them fail first, and anything in a real game client.
+
 ## 0.3.0 (2026-12-04)
 
 - **MobShowdown is now MobbitMoshpit (D461, D463), for Mobbits 0.14.0.** The plugin, jar (`MobbitMoshpit-0.3.0.jar`), data folder (`plugins/MobbitMoshpit`), command (`/mobbitmoshpit`), permissions (`mobbitmoshpit.challenge`, `mobbitmoshpit.admin`), arena world (`mobbitmoshpit_arena`), room design namespace (`mobbitmoshpit:<name>`), test crouch flag and Java package (`com.extantape.mobbitmoshpit`) take the new name, with no alias (D194). It depends on `Mobbits` and calls Mobbits API version 3 (`MobbitsApi`), so it needs Mobbits 0.14.0 and the two jars swap together.

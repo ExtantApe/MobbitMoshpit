@@ -9,9 +9,7 @@ import com.extantape.mobbits.api.MobbitsApi;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
@@ -34,7 +32,7 @@ public final class Matches implements Runnable {
     private final Origins origins;
     private final NamespacedKey fighterKey;
     private Settings settings;
-    private final Map<UUID, Match> byPlayer = new HashMap<>();
+    private final Seats<Match> seats = new Seats<>();
     private final List<Match> all = new ArrayList<>();
     private Picker picker;
     /** True only while MobbitMoshpit itself moves a player in or out of the arena, so the guard lets it through. */
@@ -63,7 +61,7 @@ public final class Matches implements Runnable {
     public boolean moving() { return moving; }
 
     public Match of(Player p) {
-        return p == null ? null : byPlayer.get(p.getUniqueId());
+        return p == null ? null : seats.of(p.getUniqueId());
     }
 
     public boolean busy(Player p) {
@@ -106,20 +104,24 @@ public final class Matches implements Runnable {
      * Anything that fails before they leave stops the match and tells them; nobody moves until it's all ready.
      */
     public String start(Player a, Player b) {
-        if (busy(a) || busy(b)) return "One of you is busy right now.";
+        if (a.getUniqueId().equals(b.getUniqueId()) || busy(a) || busy(b)) return "One of you is busy right now.";
+        // Never save a spot inside the arena as someone's way home.
+        if (arena.is(a.getWorld()) || arena.is(b.getWorld())) return "One of you is busy right now.";
         int slot = arena.claim();
-        if (slot < 0) return "Every arena room is in use. Try again in a bit.";
+        if (slot < 0) {
+            plugin.getLogger().info("Every arena room (" + arena.capacity() + ") is in use, so a moshpit was turned away.");
+            return "Every arena room is in use. Try again in a bit.";
+        }
         List<String> designs = arena.designs();
         int pick = Rules.design(designs.size(), a.getUniqueId(), b.getUniqueId(), LocalDate.now().toEpochDay());
         String design = arena.build(slot, pick < 0 ? null : designs.get(pick));
-        if (!origins.save(a) || !origins.save(b)) {
+        if (!origins.saveBoth(a, b)) {
             arena.release(slot);
             return "Something went wrong getting the room ready, so the moshpit didn't start.";
         }
         Match m = new Match(this, a.getUniqueId(), b.getUniqueId(), slot, design);
+        seats.seat(a.getUniqueId(), b.getUniqueId(), m); // can't fail: both were checked above, on this thread
         all.add(m);
-        byPlayer.put(a.getUniqueId(), m);
-        byPlayer.put(b.getUniqueId(), m);
         for (int s = 0; s < 2; s++) {
             Player p = s == 0 ? a : b;
             mobbits.sendHome(p);
@@ -135,17 +137,26 @@ public final class Matches implements Runnable {
     private void arrive(Match m, int side) {
         Player p = m.player(side);
         if (p == null || m.phase() == Match.Phase.DONE) return;
-        moveTo(p, arena.watch(m.slot, side));
+        if (!moveTo(p, arena.watch(m.slot, side))) {
+            // Something (another plugin, a vehicle) kept them from going: call it off rather than leave one side behind.
+            plugin.getLogger().warning("Couldn't move " + p.getName() + " into room " + m.slot + ", so that moshpit was called off.");
+            for (int s = 0; s < 2; s++) {
+                Player q = m.player(s);
+                if (q != null) q.sendMessage(Component.text("The moshpit couldn't start, so it's called off. Nobody wins or loses.", NamedTextColor.GRAY));
+            }
+            endNow(m);
+            return;
+        }
         p.setGameMode(GameMode.ADVENTURE);
         p.setFallDistance(0);
         music(m, "intro", p);
         if (picker != null) picker.open(p, m);
     }
 
-    void moveTo(Player p, Location to) {
+    boolean moveTo(Player p, Location to) {
         moving = true;
         try {
-            p.teleport(to);
+            return p.teleport(to);
         } finally {
             moving = false;
         }
@@ -204,10 +215,26 @@ public final class Matches implements Runnable {
                 }
             }
             m.tick(now);
+            keepInRoom(m);
         }
         // Nobody stays in the arena outside a match, whatever put them there.
         World w = arena.world();
         if (w != null) for (Player p : List.copyOf(w.getPlayers())) if (of(p) == null) rescue(p);
+    }
+
+    /**
+     * A player in the arena who has strayed out of their own room (walked off a design's edge, fell, or was moved by
+     * something else) goes back to their watching spot, so nobody wanders into another match or falls into the void.
+     */
+    private void keepInRoom(Match m) {
+        if (m.phase() == Match.Phase.DONE) return;
+        for (int s = 0; s < 2; s++) {
+            Player p = m.player(s);
+            if (p == null || !arena.is(p.getWorld()) || arena.inRoom(m.slot, p.getLocation())) continue;
+            p.setFallDistance(0);
+            p.setVelocity(new org.bukkit.util.Vector());
+            moveTo(p, arena.watch(m.slot, s));
+        }
     }
 
     /** A player left the match (quit, or was taken out of the arena some other way): the other side wins. */
@@ -226,7 +253,7 @@ public final class Matches implements Runnable {
         m.done();
         for (int s = 0; s < 2; s++) {
             Player p = m.player(s);
-            byPlayer.remove(m.players[s]);
+            seats.unseat(m.players[s], m);
             if (p != null && p.isOnline()) {
                 p.closeInventory();
                 p.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, 30, 0, false, false, false));

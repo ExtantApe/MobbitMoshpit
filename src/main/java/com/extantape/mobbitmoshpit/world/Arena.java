@@ -2,7 +2,6 @@ package com.extantape.mobbitmoshpit.world;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.BitSet;
 import java.util.List;
 import java.util.Random;
 import java.util.logging.Logger;
@@ -31,12 +30,12 @@ import org.bukkit.structure.Structure;
  * at its own floor level, one block above its bottom layer.
  */
 public final class Arena {
-    public static final int SPACING = 256, ROOM = 31, Y = 64, SQUAD = 5, WATCH = 9;
+    public static final int SPACING = Rooms.SPACING, ROOM = 31, Y = 64, SQUAD = 5, WATCH = 9;
     public static final String NAMESPACE = "mobbitmoshpit";
     private final Logger log;
     private final String name;
     private World world;
-    private final BitSet used = new BitSet();
+    private final Rooms rooms = new Rooms(Rooms.CAPACITY);
 
     public Arena(String name, Logger log) {
         this.name = name;
@@ -65,6 +64,8 @@ public final class Arena {
         w.setGameRule(GameRules.SHOW_ADVANCEMENT_MESSAGES, false);
         w.setGameRule(GameRules.SHOW_DEATH_MESSAGES, false);
         w.setGameRule(GameRules.PVP, false);
+        // Nobody heals in the room either (they can't be hurt), so everyone goes home with exactly the health they had.
+        w.setGameRule(GameRules.NATURAL_HEALTH_REGENERATION, false);
         // Easy, not peaceful: peaceful removes hostile mobs, and skeleton and creeper Mobbits fight here as stand-ins.
         // Nothing can hurt a player in the arena anyway (Guard cancels all player damage there), and mobs never spawn.
         w.setDifficulty(Difficulty.EASY);
@@ -102,14 +103,20 @@ public final class Arena {
 
     /** A free room slot, or -1 when every one of the 64 is in use. */
     public int claim() {
-        int slot = used.nextClearBit(0);
-        if (slot >= 64) return -1;
-        used.set(slot);
-        return slot;
+        return rooms.claim();
+    }
+
+    public int capacity() {
+        return rooms.capacity();
     }
 
     public Location center(int slot) {
-        return new Location(world, slot * SPACING + 0.5, Y + 1, 0.5);
+        return new Location(world, Rooms.centerX(slot), Y + 1, Rooms.CENTER_Z);
+    }
+
+    /** True when a spot is in the arena world and inside that room's space. */
+    public boolean inRoom(int slot, Location l) {
+        return l != null && is(l.getWorld()) && Rooms.inside(slot, l.getX(), l.getY(), l.getZ());
     }
 
     /** Where a side's Mobbits stand (side 0 west, side 1 east), facing the other side. */
@@ -182,7 +189,7 @@ public final class Arena {
         if (slot < 0) return;
         for (Entity e : world.getNearbyEntities(center(slot), ROOM, 40, ROOM)) if (!(e instanceof Player)) e.remove();
         clear(slot);
-        used.clear(slot);
+        rooms.release(slot);
     }
 
     /** No terrain at all. */
