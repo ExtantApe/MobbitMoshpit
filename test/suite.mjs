@@ -201,8 +201,77 @@ try {
   check('and goes out again once the cooldown is over', await waiting() === 1, await status())
   await s.ask('mobbitmoshpit answer Pat no', 500)
 
+  section('two moshpits at once')
+  // Picking runs long here, so both matches are still going while they're checked (the bots never pick).
+  writeFileSync(path.join(cfgDir, 'config.yml'), readFileSync(path.join(cfgDir, 'config.yml'), 'utf8').replace('pick-seconds: 6', 'pick-seconds: 90'))
+  await s.ask('mobbitmoshpit reload', 300)
+  const lee = await bot('Lee', { physics }), kim = await bot('Kim', { physics })
+  for (const [who, c, lvl] of [['Lee', 'fox', 12], ['Kim', 'chicken', 10]]) { await s.ask(`mobbits give ${who} ${c}`, 300); await s.ask(`mobbits level ${who} ${c} ${lvl}`, 300) }
+  await s.ask('gamemode survival Lee', 200); await s.ask('gamemode survival Kim', 200)
+  await s.ask('item replace entity Kim hotbar.2 with minecraft:apple 3', 200)
+  const xOf = async name => +((await s.ask(`data get entity ${name} Pos`, 400)).join(' ').match(/data: \[(-?[\d.]+)d/)?.[1] ?? NaN)
+  const roomsNow = async () => Object.fromEntries([...(await status()).matchAll(/room (\d+): (\w+) vs (\w+)/g)].flatMap(m => [[m[2], +m[1]], [m[3], +m[1]]]))
+  const originsLeft = () => readdirSync(path.join(dir, 'plugins/MobbitMoshpit/origins')).filter(f => f.endsWith('.yml')).length
+  check('Pat has a skeleton out', await sendOut(pat3, 'Pat', 'skeleton'))
+  check('Sam has a fox out', await sendOut(sam3, 'Sam', 'fox'))
+  await place(sam3, 'Sam', X, Z, -90); await place(lee, 'Lee', X + 2, Z, 90)
+  await place(pat3, 'Pat', X, Z + 6, -90); await place(kim, 'Kim', X + 2, Z + 6, 90)
+  const team = { Sam: sam3, Lee: lee, Pat: pat3, Kim: kim }
+  const home = {}
+  for (const [n, b] of Object.entries(team)) home[n] = { at: at(b), inv: JSON.stringify(inv(b)), health: b.health, food: b.food }
+  await crouchClick(sam3, 'Lee'); await crouchClick(pat3, 'Kim')
+  check('two challenges go out, one per pair', await waiting() === 2, await status())
+  await s.ask('mobbitmoshpit answer Lee yes', 500); await s.ask('mobbitmoshpit answer Kim yes', 500)
+  check('all four arrive in the arena', await until(async () => { for (const n of Object.keys(team)) if (!(await inArena(n))) return false; return true }, 12000))
+  let rooms = await roomsNow()
+  check('two matches run at once, each pair in its own room', await matchesNow() === 2 && rooms.Sam === rooms.Lee && rooms.Pat === rooms.Kim && rooms.Sam !== rooms.Pat, await status())
+  const samX = await xOf('Sam'), kimX = await xOf('Kim')
+  check('the two rooms are 256 blocks apart', Math.abs(Math.abs(samX - kimX) - 256 * Math.abs(rooms.Sam - rooms.Pat)) < 20, `${samX} ${kimX}`)
+  await s.ask(`execute in minecraft:mobbitmoshpit_arena run tp Kim ${samX} 65 0.5`, 800); await sleep(800)
+  check("a player can't be moved into the other match's room", Math.abs((await xOf('Kim')) - samX) > 200 && await inArena('Kim'), `${await xOf('Kim')} vs ${samX}`)
+  await s.ask(`execute in minecraft:mobbitmoshpit_arena run tp Kim ${kimX + 60} 65 0.5`, 800); await sleep(1200)
+  check('a player who strays out of their room goes back to it', Math.abs((await xOf('Kim')) - kimX) < 20, `${await xOf('Kim')} vs ${kimX}`)
+  await s.ask('kill Kim', 600); await sleep(800)
+  check('a /kill in the arena does nothing, and the match carries on', await inArena('Kim') && await matchesNow() === 2 && kim.health > 0, `${kim.health} ${await status()}`)
+  const fromPat = pat3.chatLog.length, fromKim = kim.chatLog.length
+  await s.ask('mobbitmoshpit end Sam', 600)
+  check('ending one match sends only that pair home', await until(async () => !(await inArena('Sam')) && !(await inArena('Lee')), 8000) && await inArena('Pat') && await inArena('Kim'))
+  check('the other match carries on, still picking', await matchesNow() === 1 && /Pat vs Kim, picking/.test(await status()), await status())
+  check('and its players heard nothing about it', pat3.chatLog.slice(fromPat).concat(kim.chatLog.slice(fromKim)).every(m => !/Sam|Lee/.test(m)), pat3.chatLog.slice(fromPat).concat(kim.chatLog.slice(fromKim)).join(' | '))
+  await sleep(1500)
+  for (const n of ['Sam', 'Lee']) {
+    const b = team[n]
+    check(`${n} is back on the same block, with the same things, health and food`, at(b).distanceTo(home[n].at) < 1.2 && JSON.stringify(inv(b)) === home[n].inv && b.health === home[n].health && b.food === home[n].food,
+      `${at(b)} vs ${home[n].at}, ${JSON.stringify(inv(b))} vs ${home[n].inv}, ${b.health}/${b.food} vs ${home[n].health}/${home[n].food}`)
+  }
+  const oldRoom = rooms.Sam
+  check('Sam has a fox out again', await sendOut(sam3, 'Sam', 'fox'))
+  await place(sam3, 'Sam', X, Z, -90); await place(lee, 'Lee', X + 2, Z, 90)
+  home.Sam.at = at(sam3); home.Lee.at = at(lee)
+  await crouchClick(sam3, 'Lee'); await s.ask('mobbitmoshpit answer Lee yes', 500)
+  check('a new match starts while the other runs', await until(async () => await inArena('Sam') && await inArena('Lee'), 12000) && await matchesNow() === 2, await status())
+  rooms = await roomsNow()
+  check('and reuses the room that was freed', rooms.Sam === oldRoom && rooms.Pat !== oldRoom, await status())
+
+  section('a server stop mid-match')
+  check('four return spots are saved on disk', originsLeft() === 4, originsLeft())
+  await s.stop()
+  check('stopping the server sent everyone home first (no return spots left)', originsLeft() === 0, originsLeft())
+  check('nobody was left in the arena in the saved player data', !s.log.some(l => /Couldn't send .* home/.test(l)), s.log.filter(l => /home/.test(l)).join(' | '))
+  await s.start()
+  const back = {}
+  for (const n of Object.keys(team)) back[n] = await bot(n, { physics })
+  check('after the restart, nobody is in the arena', await until(async () => { for (const n of Object.keys(back)) if (await inArena(n)) return false; return true }, 8000))
+  await sleep(1500)
+  for (const n of Object.keys(back)) {
+    const b = back[n]
+    check(`${n} is on the same block, with the same things, health and food`, at(b).distanceTo(home[n].at) < 1.2 && JSON.stringify(inv(b)) === home[n].inv && b.health === home[n].health && b.food === home[n].food,
+      `${at(b)} vs ${home[n].at}, ${JSON.stringify(inv(b))} vs ${home[n].inv}, ${b.health}/${b.food} vs ${home[n].health}/${home[n].food}`)
+  }
+  check('and in survival mode', (await s.ask('execute as Kim if entity @s[gamemode=survival]', 300)).join(' ').includes('passed'))
+
   check('no MobbitMoshpit or Mobbits errors', s.exceptions().length === 0, s.exceptions().slice(0, 5).join(' | '))
-  await quit(sam3); await quit(pat3)
+  for (const b of Object.values(back)) await quit(b)
   failed = summary()
 } catch (e) {
   console.log('ERROR ' + e.stack)

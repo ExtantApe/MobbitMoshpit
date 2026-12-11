@@ -2,6 +2,12 @@ package com.extantape.mobbitmoshpit.world;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.logging.Logger;
 import org.bukkit.Bukkit;
@@ -16,10 +22,19 @@ import org.bukkit.entity.Player;
 /**
  * Where each player was before a match: the exact block and facing, and their game mode. It's written to disk before
  * they leave, so a disconnect or a crash still sends them home on their next join. It's deleted only once they're back.
+ * Health, hunger and items aren't saved because the arena never changes them (see {@link Guard} and {@link Arena}).
  */
 public final class Origins {
     private final File folder;
     private final Logger log;
+
+    /** Where a player was: world, exact position and facing, and game mode. */
+    public record Spot(String world, double x, double y, double z, float yaw, float pitch, String gameMode) {
+        static Spot of(Player p) {
+            Location l = p.getLocation();
+            return new Spot(l.getWorld().getName(), l.getX(), l.getY(), l.getZ(), l.getYaw(), l.getPitch(), p.getGameMode().name());
+        }
+    }
 
     public Origins(File folder, Logger log) {
         this.folder = folder;
@@ -31,27 +46,70 @@ public final class Origins {
         return new File(folder, id + ".yml");
     }
 
-    /** Saves where the player is. False if it couldn't be written, and then the match must not start. */
-    public boolean save(Player p) {
-        Location l = p.getLocation();
+    /**
+     * Saves where both players of a match are, or neither. If one can't be written, a spot already written in this call
+     * is taken back (or the one that was there before is put back), so nobody is moved on their next join for a match
+     * that never started. False means the match must not start.
+     */
+    public boolean saveBoth(Player a, Player b) {
+        Map<UUID, Spot> both = new LinkedHashMap<>();
+        both.put(a.getUniqueId(), Spot.of(a));
+        both.put(b.getUniqueId(), Spot.of(b));
+        return writeAll(both);
+    }
+
+    boolean writeAll(Map<UUID, Spot> spots) {
+        Map<UUID, Spot> before = new LinkedHashMap<>();
+        for (UUID id : spots.keySet()) before.put(id, read(id));
+        List<UUID> written = new ArrayList<>();
+        for (Map.Entry<UUID, Spot> e : spots.entrySet()) {
+            if (!write(e.getKey(), e.getValue())) {
+                for (UUID id : written) {
+                    Spot old = before.get(id);
+                    if (old == null) discard(id);
+                    else write(id, old);
+                }
+                return false;
+            }
+            written.add(e.getKey());
+        }
+        return true;
+    }
+
+    /** Writes one spot through a temporary file, so a crash mid-write never leaves half a record. */
+    boolean write(UUID id, Spot s) {
         YamlConfiguration y = new YamlConfiguration();
-        y.set("world", l.getWorld().getName());
-        y.set("x", l.getX());
-        y.set("y", l.getY());
-        y.set("z", l.getZ());
-        y.set("yaw", (double) l.getYaw());
-        y.set("pitch", (double) l.getPitch());
-        y.set("gamemode", p.getGameMode().name());
+        y.set("world", s.world());
+        y.set("x", s.x());
+        y.set("y", s.y());
+        y.set("z", s.z());
+        y.set("yaw", (double) s.yaw());
+        y.set("pitch", (double) s.pitch());
+        y.set("gamemode", s.gameMode());
+        File tmp = new File(folder, id + ".yml.tmp");
         try {
-            File tmp = new File(folder, p.getUniqueId() + ".yml.tmp");
             y.save(tmp);
-            java.nio.file.Files.move(tmp.toPath(), file(p.getUniqueId()).toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            Files.move(tmp.toPath(), file(id).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             return true;
         } catch (IOException e) {
-            log.warning("Couldn't save where " + p.getName() + " was, so the match didn't start: " + e.getMessage());
+            if (tmp.exists() && !tmp.delete()) log.warning("Couldn't delete " + tmp.getName() + ".");
+            log.warning("Couldn't save where player " + id + " was, so the match didn't start: " + e.getMessage());
             return false;
         }
+    }
+
+    /** The saved spot, or null if there's none. */
+    Spot read(UUID id) {
+        File f = file(id);
+        if (!f.isFile()) return null;
+        YamlConfiguration y = YamlConfiguration.loadConfiguration(f);
+        return new Spot(y.getString("world", ""), y.getDouble("x"), y.getDouble("y"), y.getDouble("z"),
+                (float) y.getDouble("yaw"), (float) y.getDouble("pitch"), y.getString("gamemode", "SURVIVAL"));
+    }
+
+    void discard(UUID id) {
+        File f = file(id);
+        if (f.isFile() && !f.delete()) log.warning("Couldn't delete " + f.getName() + ".");
     }
 
     public boolean has(UUID id) {
@@ -63,22 +121,21 @@ public final class Origins {
      * their game mode back. Deletes the record only after the teleport worked. False when there was nothing to do.
      */
     public boolean sendHome(Player p) {
-        File f = file(p.getUniqueId());
-        if (!f.isFile()) return false;
-        YamlConfiguration y = YamlConfiguration.loadConfiguration(f);
-        World w = Bukkit.getWorld(y.getString("world", ""));
+        Spot s = read(p.getUniqueId());
+        if (s == null) return false;
+        World w = Bukkit.getWorld(s.world());
         Location to;
         if (w == null) {
-            log.warning(p.getName() + "'s world " + y.getString("world") + " isn't loaded, so they go to the main world's spawn.");
+            log.warning(p.getName() + "'s world " + s.world() + " isn't loaded, so they go to the main world's spawn.");
             to = Bukkit.getWorlds().get(0).getSpawnLocation();
         } else {
-            to = new Location(w, y.getDouble("x"), y.getDouble("y"), y.getDouble("z"), (float) y.getDouble("yaw"), (float) y.getDouble("pitch"));
+            to = new Location(w, s.x(), s.y(), s.z(), s.yaw(), s.pitch());
             Location safe = safeNear(to);
             to = safe != null ? safe : w.getSpawnLocation();
         }
         GameMode mode;
         try {
-            mode = GameMode.valueOf(y.getString("gamemode", "SURVIVAL"));
+            mode = GameMode.valueOf(s.gameMode());
         } catch (IllegalArgumentException e) {
             mode = GameMode.SURVIVAL;
         }
@@ -89,6 +146,7 @@ public final class Origins {
         }
         p.setGameMode(mode);
         p.setFallDistance(0);
+        File f = file(p.getUniqueId());
         if (!f.delete()) log.warning("Couldn't delete " + f.getName() + " after sending " + p.getName() + " home.");
         return true;
     }

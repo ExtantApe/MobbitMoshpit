@@ -15,6 +15,7 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.EntityTargetEvent;
 import org.bukkit.event.entity.ExplosionPrimeEvent;
+import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
@@ -53,9 +54,19 @@ public final class Guard implements Listener {
         if (into && !from) {
             e.setCancelled(true);
             e.getPlayer().sendMessage(Component.text("That world is only for moshpits.", NamedTextColor.GRAY));
-        } else if (into && matches.of(e.getPlayer()) == null && !e.getPlayer().hasPermission("mobbitmoshpit.admin")) {
-            e.setCancelled(true);
+        } else if (into) {
+            Match m = matches.of(e.getPlayer());
+            if (m == null ? !e.getPlayer().hasPermission("mobbitmoshpit.admin") : !matches.arena().inRoom(m.slot, e.getTo())) {
+                // A player in a match stays in their own room, admin or not, so no match ever spills into another.
+                e.setCancelled(true);
+            }
         }
+    }
+
+    /** Nobody gets hungrier (or fuller) in the arena, so they go home exactly as fed as they came. */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onFood(FoodLevelChangeEvent e) {
+        if (inArena(e.getEntity())) e.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
