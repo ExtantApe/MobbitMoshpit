@@ -117,7 +117,7 @@ public final class Matches implements Runnable {
         String design = arena.build(slot, pick < 0 ? null : designs.get(pick));
         if (!origins.saveBoth(a, b)) {
             arena.release(slot);
-            return "Something went wrong getting the room ready, so the moshpit didn't start.";
+            return "Room setup failed. No moshpit.";
         }
         Match m = new Match(this, a.getUniqueId(), b.getUniqueId(), slot, design);
         seats.seat(a.getUniqueId(), b.getUniqueId(), m); // can't fail: both were checked above, on this thread
@@ -142,7 +142,7 @@ public final class Matches implements Runnable {
             plugin.getLogger().warning("Couldn't move " + p.getName() + " into room " + m.slot + ", so that moshpit was called off.");
             for (int s = 0; s < 2; s++) {
                 Player q = m.player(s);
-                if (q != null) q.sendMessage(Component.text("The moshpit couldn't start, so it's called off. Nobody wins or loses.", NamedTextColor.GRAY));
+                if (q != null) q.sendMessage(Component.text("Moshpit didn't start. No winner.", NamedTextColor.GRAY));
             }
             endNow(m);
             return;
@@ -191,7 +191,7 @@ public final class Matches implements Runnable {
         }
         p.setGameMode(Bukkit.getDefaultGameMode());
         p.setFallDistance(0);
-        p.sendMessage(Component.text("That moshpit room was closed, so you're back at your spawn point.", NamedTextColor.GRAY));
+        p.sendMessage(Component.text("Room closed. Back to spawn.", NamedTextColor.GRAY));
         plugin.getLogger().info(p.getName() + " was in the arena without a match, so they went to their spawn point.");
     }
 

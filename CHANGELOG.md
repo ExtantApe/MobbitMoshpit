@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Shorter player messages, all now fit on one chat line (the longest is 317 px): the help lines, the busy refusal, and the called-off, didn't-start, room-setup, room-closed and away-at-the-end lines. Tested: unit tests (`./gradlew build`, 36) and the leak check. Not tested: the bot suite (it checks none of these strings) and a real game client.
 - **Matches at once stay in their own rooms (K1181).** Up to 64 moshpits run at once, each in its own room 256 blocks from the next, and a freed room is used again. A player in a match can't be teleported anywhere else in the arena, admins included, and anyone who walks or falls out of their room is put back on their watching spot, so nobody wanders into another match or drops into the void. A full arena still refuses the next match with "Every arena room is in use. Try again in a bit.", and now logs it.
 - **Nobody is in two matches,** and nobody fights themselves, checked in one place (`Seats`). Ending a match only lets go of that match's own players.
 - **Both return spots are saved, or neither.** Before, if the second player's spot couldn't be written, the first player's was left on disk and would have moved them on their next join for a match that never started.
