@@ -154,7 +154,7 @@ public final class Guard implements Listener {
         if (matches.origins().has(p.getUniqueId())) {
             org.bukkit.Bukkit.getScheduler().runTaskLater(matches.plugin(), () -> {
                 if (p.isOnline() && matches.of(p) == null && matches.sendHome(p))
-                    p.sendMessage(Component.text("Your last moshpit ended while you were away, so you're back where you started.", NamedTextColor.GRAY));
+                    p.sendMessage(Component.text("Moshpit ended while you were away. Back where you started.", NamedTextColor.GRAY));
             }, 10L);
         } else if (inArena(p)) {
             matches.rescue(p); // no origin to go back to: never left standing in the room
