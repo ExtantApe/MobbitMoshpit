@@ -95,7 +95,8 @@ public final class MobbitMoshpitPlugin extends JavaPlugin {
 
     private int help(CommandContext<CommandSourceStack> c) {
         say(c, "With a Mobbit out, crouch and right-click a player to challenge.", NamedTextColor.GOLD);
-        say(c, "Pick up to " + matches.settings().posseSize() + " Mobbits. Last side standing wins. No one is hurt.", NamedTextColor.GRAY);
+        say(c, "Pick up to " + matches.settings().posseSize() + " Mobbits. Last side standing wins.", NamedTextColor.GRAY);
+        say(c, "No one is hurt. Every Mobbit comes back at full health.", NamedTextColor.GRAY);
         return 1;
     }
 
