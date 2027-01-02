@@ -142,7 +142,7 @@ public final class Match {
                 mobs[s] = null;
                 if (++vanished[s] > 3) {
                     matches.plugin().getLogger().warning("Room " + slot + ": a stand-in kept vanishing, so the match ended without a winner.");
-                    for (int t = 0; t < 2; t++) { Player p = player(t); if (p != null) p.sendMessage(Component.text("Moshpit called off. No winner.", NamedTextColor.GRAY)); }
+                    for (int t = 0; t < 2; t++) { Player p = player(t); if (p != null) p.sendMessage(Component.text("Moshpit called off. Nobody wins or loses.", NamedTextColor.GRAY)); }
                     matches.endNow(this);
                     return;
                 }

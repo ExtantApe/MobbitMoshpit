@@ -142,7 +142,7 @@ public final class Matches implements Runnable {
             plugin.getLogger().warning("Couldn't move " + p.getName() + " into room " + m.slot + ", so that moshpit was called off.");
             for (int s = 0; s < 2; s++) {
                 Player q = m.player(s);
-                if (q != null) q.sendMessage(Component.text("Moshpit didn't start. No winner.", NamedTextColor.GRAY));
+                if (q != null) q.sendMessage(Component.text("Moshpit didn't start. Nobody wins or loses.", NamedTextColor.GRAY));
             }
             endNow(m);
             return;
